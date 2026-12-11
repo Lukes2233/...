@@ -11,20 +11,19 @@
 html,body{height:100%;margin:0;background:var(--bg);overflow:hidden;font-family:"Arial Rounded MT Bold","Nunito","Trebuchet MS",Verdana,sans-serif}
 canvas{display:block;width:100%;height:100%}
 
-/* UI Multiplayer sovrapposta */
 #net-ui{
   position:fixed;bottom:14px;left:50%;transform:translateX(-50%);
-  background:rgba(20,22,40,.92);border:2px solid #fcc91c;border-radius:14px;
+  background:rgba(20,22,40,.95);border:2px solid #fcc91c;border-radius:14px;
   padding:10px 18px;color:#e0d3a8;display:flex;flex-wrap:wrap;gap:12px;
   align-items:center;justify-content:center;z-index:10;box-shadow:0 6px 20px rgba(0,0,0,.5);
-  font-size:14px;max-width:92vw;
+  font-size:14px;max-width:94vw;
 }
 #net-ui.hidden{display:none}
 .net-group{display:flex;align-items:center;gap:6px}
 .net-id{background:#14162a;color:#fcc91c;padding:5px 10px;border-radius:6px;font-family:monospace;font-size:13px;border:1px solid #444866;user-select:all}
 #net-ui input{
   background:#14162a;border:1px solid #e0d3a8;color:#fff;padding:5px 9px;
-  border-radius:6px;font-size:13px;width:150px;outline:none;
+  border-radius:6px;font-size:13px;width:160px;outline:none;
 }
 #net-ui button{
   background:#ee6a2c;color:#fff;border:none;padding:6px 12px;border-radius:6px;
@@ -33,7 +32,7 @@ canvas{display:block;width:100%;height:100%}
 #net-ui button:hover{background:#cc501a}
 #net-ui button.sec{background:#39b6d8;color:#14162a}
 #net-ui button.sec:hover{background:#2a96b5}
-#net-status{color:#9fe8ff;font-weight:bold}
+#net-status{color:#9fe8ff;font-weight:bold;width:100%;text-align:center;font-size:13px}
 </style>
 </head>
 <body>
@@ -41,14 +40,14 @@ canvas{display:block;width:100%;height:100%}
 <div id="net-ui">
   <div class="net-group">
     <span>Tuo ID (Host P1):</span>
-    <span id="my-id" class="net-id">Connessione...</span>
+    <span id="my-id" class="net-id">Generazione ID...</span>
     <button class="sec" onclick="copiaId()">Copia</button>
   </div>
   <div class="net-group">
     <input type="text" id="join-id" placeholder="Incolla ID Host...">
     <button onclick="connettiHost()">Unisciti (P2)</button>
   </div>
-  <span id="net-status">Modalità Locale (1 PC)</span>
+  <div id="net-status">Modalità Locale (1 PC) - Tieni questa pagina aperta mentre il compagno si unisce</div>
 </div>
 
 <canvas id="c" aria-label="BOUND, dungeon cooperativo per due giocatori"></canvas>
@@ -77,55 +76,94 @@ const SEL=[0,5];
 const ET={s:{hp:30,r:11,sp:1.7,c:'#3fb8a0'},a:{hp:24,r:11,sp:1.3,c:'#e0506e'},b:{hp:90,r:16,sp:1,c:'#8a5fd0'},B:{hp:520,r:30,sp:.8,c:'#b3202a'}};
 const K={};let st='title',G,P,chain=[],grid=[],rooms=[];
 
-// --- CONFIGURAZIONE PEERJS MULTIPLAYER ---
-let peer=null,conn=null,netRole='local'; // 'local' | 'host' | 'client'
+// --- CONFIGURAZIONE PEERJS CON SERVER STUN MULTIPLI ---
+let peer=null,conn=null,netRole='local',connTimer=null;
 let remoteInput={u:0,d:0,l:0,r:0};
 
+function setStatus(txt,col='#9fe8ff'){
+  const el=document.getElementById('net-status');
+  el.innerText=txt;
+  el.style.color=col;
+}
+
 function initPeer(){
-  peer=new Peer();
+  peer=new Peer({
+    debug:2,
+    config:{
+      iceServers:[
+        {urls:'stun:stun.l.google.com:19302'},
+        {urls:'stun:stun1.l.google.com:19302'},
+        {urls:'stun:stun.cloudflare.com:3478'},
+        {urls:'stun:global.stun.twilio.com:3478'}
+      ]
+    }
+  });
+
   peer.on('open',id=>{
     document.getElementById('my-id').innerText=id;
   });
+
   peer.on('error',err=>{
-    document.getElementById('net-status').innerText='Errore rete: '+err.type;
+    clearTimeout(connTimer);
+    if(err.type==='peer-unavailable'){
+      setStatus('ID non trovato! Controlla che l\'Host non abbia ricaricato la pagina.','#ff7a96');
+    }else{
+      setStatus('Errore rete ('+err.type+'): controlla connessione o firewall.','#ff7a96');
+    }
+    netRole='local';
   });
-  // Se un altro giocatore si connette a noi -> diventiamo HOST (Giocatore 1)
+
   peer.on('connection',c=>{
     if(conn)conn.close();
     conn=c;
     netRole='host';
+    setStatus('Richiesta in arrivo dal compagno...','#fcc91c');
     setupConn();
-    document.getElementById('net-status').innerText='Amico connesso! Sei P1 (Host)';
   });
 }
 
 function connettiHost(){
   const targetId=document.getElementById('join-id').value.trim();
-  if(!targetId||!peer)return;
+  if(!targetId){setStatus('Incolla prima un ID valido!','#ff7a96');return;}
+  if(!peer||!peer.id){setStatus('Attendi che il tuo PeerJS sia pronto...','#ff7a96');return;}
+  if(targetId===peer.id){setStatus('Non puoi unirti al tuo stesso ID! Usa un\'altra scheda.','#ff7a96');return;}
+
   if(conn)conn.close();
-  conn=peer.connect(targetId,{reliable:true});
   netRole='client';
-  document.getElementById('net-status').innerText='Connessione a '+targetId+'...';
+  setStatus('Connessione a '+targetId+' in corso...','#fcc91c');
+  
+  conn=peer.connect(targetId,{reliable:true});
   setupConn();
+
+  clearTimeout(connTimer);
+  connTimer=setTimeout(()=>{
+    if(!conn||!conn.open){
+      setStatus('Timeout: il router/rete blocca il P2P diretto. Prova con un altro Wi-Fi o rete.','#ff7a96');
+      netRole='local';
+    }
+  },10000);
 }
 
 function copiaId(){
   const id=document.getElementById('my-id').innerText;
-  if(id&&id!=='Connessione...'){
+  if(id&&id!=='Generazione ID...'){
     navigator.clipboard.writeText(id);
-    document.getElementById('net-status').innerText='ID copiato! Invialo al tuo amico.';
+    setStatus('ID copiato! Invialo al compagno e NON chiudere questa scheda.','#fcc91c');
   }
 }
 
 function setupConn(){
   conn.on('open',()=>{
+    clearTimeout(connTimer);
     if(netRole==='client'){
-      document.getElementById('net-status').innerText='Connesso! Sei P2 (Client)';
+      setStatus('CONNESSO! Sei P2 (Client). Scegli il personaggio e attendi P1.','#6fbf5a');
       conn.send({t:'sel',v:SEL[1]});
     }else if(netRole==='host'){
+      setStatus('AMICO CONNESSO! Sei P1 (Host). Premi SPAZIO per iniziare!','#6fbf5a');
       conn.send({t:'lobby',s0:SEL[0],s1:SEL[1]});
     }
   });
+
   conn.on('data',msg=>{
     if(netRole==='host'){
       if(msg.t==='sel'){
@@ -157,10 +195,12 @@ function setupConn(){
       }
     }
   });
+
   conn.on('close',()=>{
+    clearTimeout(connTimer);
     netRole='local';
     conn=null;
-    document.getElementById('net-status').innerText='Compagno disconnesso (Locale)';
+    setStatus('Compagno disconnesso (Tornato in Locale)','#ff7a96');
     updateNetUI();
   });
 }
@@ -479,7 +519,6 @@ function upd(){
     if(!p.down){
       let ix=0,iy=0;
       if(netRole==='host'&&i===1){
-        // Legge gli input ricevuti online dal Giocatore 2
         ix=(remoteInput.r?1:0)-(remoteInput.l?1:0);
         iy=(remoteInput.d?1:0)-(remoteInput.u?1:0);
       }else{
@@ -625,28 +664,28 @@ function badge(x,y,r){g.fillStyle=CO.or;g.beginPath();g.arc(x,y,r,0,7);g.fill();
   g.save();g.translate(x,y+r*.5);g.rotate(-.06);g.font='bold '+r*.34+'px '+FONT;g.textAlign='center';g.textBaseline='middle';g.fillStyle=CO.cream;g.fillText('BOUND',0,0);g.restore()}
 
 function title(){
-  const cx=W/2,cy=H*.17,r=Math.min(W,H)*.11;g.save();g.translate(cx,cy);g.rotate(performance.now()*.00008);g.fillStyle='rgba(224,211,168,.05)';for(let i=0;i<12;i++){g.beginPath();g.moveTo(0,0);g.arc(0,0,hy(W,H),i*.5236,i*.5236+.26);g.fill()}g.restore();
-  badge(cx,cy,r);lbl('Dungeon incatenato per due',cx,cy+r+28,Math.max(15,r*.16),CO.ye);
-  const bw=Math.min(W*.44,340),by=cy+r+46;
+  const cx=W/2,cy=H*.16,r=Math.min(W,H)*.10;g.save();g.translate(cx,cy);g.rotate(performance.now()*.00008);g.fillStyle='rgba(224,211,168,.05)';for(let i=0;i<12;i++){g.beginPath();g.moveTo(0,0);g.arc(0,0,hy(W,H),i*.5236,i*.5236+.26);g.fill()}g.restore();
+  badge(cx,cy,r);lbl('Dungeon incatenato per due',cx,cy+r+26,Math.max(15,r*.16),CO.ye);
+  const bw=Math.min(W*.44,340),by=cy+r+42;
   const p1Sub=netRole==='host'?'TU (Host Online)':netRole==='client'?'Compagno (Host)':'Giocatore 1';
   const p2Sub=netRole==='client'?'TU (Client Online)':netRole==='host'?'Compagno (Online)':'Giocatore 2';
   const p2Ctrl=netRole==='client'?['WASD o Frecce muovono','F/Invio attacca · Shift scatta · G/. abilità']:['← → scegli · frecce muovono','Invio attacca · Shift dx scatta · . abilità'];
 
   [[p1Sub,'A D scegli · WASD muovi','F attacca · Shift sx scatta · G abilità'],[p2Sub,p2Ctrl[0],p2Ctrl[1]]].forEach((q,i)=>{
     const x=cx+(i?10:-bw-10),c=CH[SEL[i]];
-    rr(x,by,bw,226,14,'rgba(20,22,40,.7)',c.c);lbl(q[0],x+bw/2,by+20,17,c.c);lbl('<',x+22,by+94,32,CO.cream);lbl('>',x+bw-22,by+94,32,CO.cream);
-    g.save();g.translate(x+bw/2,by+102);g.scale(2.1,2.1);
+    rr(x,by,bw,216,14,'rgba(20,22,40,.7)',c.c);lbl(q[0],x+bw/2,by+18,17,c.c);lbl('<',x+22,by+90,32,CO.cream);lbl('>',x+bw-22,by+90,32,CO.cream);
+    g.save();g.translate(x+bw/2,by+96);g.scale(2.0,2.0);
     drawP({x:0,y:0,vx:0,vy:0,fx:1,fy:0,hp:5,down:0,rev:0,walk:performance.now()*.006,atkT:0,inv:0,ch:c},i);
     g.restore();
-    lbl(c.n,x+bw/2,by+135,18,CO.cream);
-    lbl(c.d+' · vita '+c.hp+' · danno '+(c.rng?c.rng.d:c.dm),x+bw/2,by+154,13,CO.ye);
-    lbl(c.a,x+bw/2,by+172,12,'#9fe8ff');
-    lbl(q[1],x+bw/2,by+193,12,CO.cream);
-    lbl(q[2],x+bw/2,by+210,12,CO.cream)
+    lbl(c.n,x+bw/2,by+128,18,CO.cream);
+    lbl(c.d+' · vita '+c.hp+' · danno '+(c.rng?c.rng.d:c.dm),x+bw/2,by+147,13,CO.ye);
+    lbl(c.a,x+bw/2,by+165,12,'#9fe8ff');
+    lbl(q[1],x+bw/2,by+185,12,CO.cream);
+    lbl(q[2],x+bw/2,by+202,12,CO.cream)
   });
-  lbl('La catena collide con muri e mostri. Restate vicini per rianimare il compagno.',cx,by+245,13,CO.cream);
+  lbl('La catena collide con muri e mostri. Restate vicini per rianimare il compagno.',cx,by+234,13,CO.cream);
   const startTxt=netRole==='client'?'In attesa che P1 prema SPAZIO...':'Premi SPAZIO per iniziare';
-  lbl(startTxt,cx,by+272,20+2.5*sn(performance.now()*.005),CO.ye)
+  lbl(startTxt,cx,by+260,20+2.5*sn(performance.now()*.005),CO.ye)
 }
 
 function draw(){
@@ -740,7 +779,6 @@ onkeydown=e=>{
   if(st=='title'){
     const n=CH.length;
     if(netRole==='client'){
-      // Il Client può scegliere il personaggio P2 con A/D o Frecce
       if(c=='KeyA'||c=='ArrowLeft'){SEL[1]=(SEL[1]+n-1)%n;conn.send({t:'sel',v:SEL[1]})}
       else if(c=='KeyD'||c=='ArrowRight'){SEL[1]=(SEL[1]+1)%n;conn.send({t:'sel',v:SEL[1]})}
       return;
@@ -774,13 +812,11 @@ onkeydown=e=>{
   }
 
   if(netRole==='host'){
-    // L'Host controlla solo P1 con i suoi tasti
     const k=KEYS[0];
     if(c==k.atk)atk(P[0]);
     if(c==k.dash)dash(P[0]);
     if(c==k.ab)abil(P[0],0);
   }else{
-    // Locale: controlla entrambi
     KEYS.forEach((k,i)=>{if(c==k.atk)atk(P[i]);if(c==k.dash)dash(P[i]);if(c==k.ab)abil(P[i],i)});
   }
 };
